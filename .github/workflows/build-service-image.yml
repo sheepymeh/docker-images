@@ -1,0 +1,74 @@
+name: Build one service image if inputs changed
+
+on:
+  workflow_call:
+    inputs:
+      image:
+        description: anki, caddy or radicale
+        type: string
+        required: true
+      force:
+        description: Rebuild even if nothing changed
+        type: boolean
+        default: false
+
+jobs:
+  # Resolves the inputs once, so that both architectures build from the same ones
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      hash: ${{ steps.plan.outputs.hash }}
+      build-args: ${{ steps.plan.outputs.build-args }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-docker
+
+      # The tag hashes the resolved inputs and tracked recipe files.
+      - name: Check whether inputs changed
+        id: plan
+        env:
+          IMAGE: ${{ inputs.image }}
+          FORCE: ${{ inputs.force }}
+        shell: bash
+        run: |
+          inputs="$(scripts/inputs.sh "$IMAGE")"
+          files="$(git ls-files -s -- "build/${IMAGE}*" build/start.sh scripts/inputs.sh \
+            .github/actions/setup-docker/action.yml \
+            .github/workflows/build-image.yml \
+            .github/workflows/build-service-image.yml \
+            .github/workflows/service-image.yml)"
+          hash="$(printf '%s\n' "$inputs" "$files" | sha256sum | cut -c 1-12)"
+          printf '%s\n' "$inputs" "$files"
+
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/${IMAGE}"
+          tag="${image}:inputs-${hash}"
+
+          if [[ "$FORCE" != "true" ]] &&
+            docker buildx imagetools inspect "$tag" >/dev/null 2>&1; then
+            printf '%s is already published\n' "$tag"
+            # Moves latest back if the inputs returned to an earlier state
+            docker buildx imagetools create --tag "${image}:latest" "$tag"
+            exit 0
+          fi
+
+          {
+            echo "hash=$hash"
+            echo "build-args<<EOF"
+            grep -E '^[A-Z_]+=' <<< "$inputs"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.hash != '' }}
+    uses: ./.github/workflows/build-image.yml
+    with:
+      key: ${{ inputs.image }}
+      image-suffix: /${{ inputs.image }}
+      context: build
+      file: build/${{ inputs.image }}.dockerfile
+      build-args: ${{ needs.plan.outputs.build-args }}
+      tags: |
+        inputs-${{ needs.plan.outputs.hash }}
+        latest

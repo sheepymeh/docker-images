@@ -1,0 +1,76 @@
+name: Build multi-arch image
+
+on:
+  workflow_call:
+    inputs:
+      key:
+        description: Name for this build
+        type: string
+        required: true
+      image-suffix:
+        description: Appended to ghcr.io/<repository>
+        type: string
+        default: ""
+      context:
+        type: string
+        required: true
+      file:
+        description: Dockerfile path
+        type: string
+        required: true
+      build-args:
+        description: NAME=value lines
+        type: string
+        default: ""
+      tags:
+        description: Tags to publish, one per line
+        type: string
+        required: true
+
+jobs:
+  build:
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-26.04-arm' || 'ubuntu-26.04' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-docker
+
+      # The run ID stops publish from picking up an older run's image
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ inputs.context }}
+          file: ${{ inputs.file }}
+          platforms: linux/${{ matrix.arch }}
+          build-args: ${{ inputs.build-args }}
+          labels: org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          tags: ghcr.io/${{ github.repository }}${{ inputs.image-suffix }}:run-${{ github.run_id }}-${{ inputs.key }}-${{ matrix.arch }}
+          push: true
+
+  # Does not run, leaving the tags alone, if either architecture failed
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-docker
+
+      - name: Combine architectures
+        env:
+          SUFFIX: ${{ inputs.image-suffix }}
+          KEY: ${{ inputs.key }}
+          TAGS: ${{ inputs.tags }}
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}${SUFFIX}"
+          tags=()
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] || tags+=(--tag "${image}:${tag}")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${tags[@]}" \
+            "${image}:run-${GITHUB_RUN_ID}-${KEY}-amd64" \
+            "${image}:run-${GITHUB_RUN_ID}-${KEY}-arm64"

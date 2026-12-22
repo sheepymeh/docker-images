@@ -1,0 +1,79 @@
+name: Build and publish VectorChord image
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild all majors, even when the VectorChord release tag exists
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: pgsty-vchord-image
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      majors: ${{ steps.majors.outputs.majors }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-docker
+
+      - name: Find latest pgsty/vchord release
+        id: release
+        shell: bash
+        run: |
+          version="$(scripts/inputs.sh postgres | sed -n 's/^VCHORD_VERSION=//p')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Find PostgreSQL majors not yet published
+        id: majors
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+          FORCE: ${{ inputs.force }}
+        shell: bash
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/postgres"
+          majors=()
+          for major in 15 16 17 18 19; do  # Update here for new PostgreSQL majors
+            tag="${image}:pg${major}-v${VERSION}"
+            if [[ "$FORCE" == "true" ]] || ! docker buildx imagetools inspect "$tag" >/dev/null 2>&1; then
+              majors+=("$major")
+            else
+              printf '%s is already published\n' "$tag"
+            fi
+          done
+          echo "majors=$(jq -nc '$ARGS.positional' --args "${majors[@]}")" \
+            >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: release
+    if: ${{ needs.release.outputs.majors != '[]' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        pg-major: ${{ fromJSON(needs.release.outputs.majors) }}
+    uses: ./.github/workflows/build-image.yml
+    with:
+      key: pg${{ matrix.pg-major }}
+      image-suffix: /postgres
+      context: build
+      file: build/postgres.dockerfile
+      build-args: |
+        PG_MAJOR=${{ matrix.pg-major }}
+        VCHORD_VERSION=${{ needs.release.outputs.version }}
+      tags: |
+        pg${{ matrix.pg-major }}-v${{ needs.release.outputs.version }}
+        pg${{ matrix.pg-major }}-latest

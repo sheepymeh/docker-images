@@ -1,0 +1,32 @@
+name: Build and publish service images
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if nothing changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: service-images
+  cancel-in-progress: true
+
+jobs:
+  image:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [anki, caddy, radicale]
+    uses: ./.github/workflows/build-service-image.yml
+    with:
+      image: ${{ matrix.image }}
+      force: ${{ inputs.force == true }}

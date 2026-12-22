@@ -1,0 +1,6 @@
+[uwsgi]
+http-socket = 0.0.0.0:5232
+processes = 2
+plugin = python3
+module = radicale
+env = RADICALE_CONFIG=/etc/radicale/config

@@ -1,0 +1,7 @@
+[auth]
+type = htpasswd
+htpasswd_filename = /run/radicale/htpasswd
+htpasswd_encryption = bcrypt
+
+[logging]
+level = warning
