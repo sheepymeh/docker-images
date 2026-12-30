@@ -57,8 +57,7 @@ radicale)
 	echo "$packages"
 	;;
 postgres)
-	release="$(curl -fsSL https://api.github.com/repos/pgsty/vchord/releases/latest)"
-	version="$(printf '%s\n' "$release" | jq -er '.tag_name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
+	version="$(gh api repos/pgsty/vchord/releases/latest --jq '.tag_name | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))')"
 	emit VCHORD_VERSION "$version"
 	;;
 *)
